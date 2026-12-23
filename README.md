@@ -176,6 +176,8 @@ Observability / production hardening:
 
 - `LOG_LEVEL` (default: `INFO`)
 - `LOG_FORMAT` (`json` or `console`, default `json`)
+
+  The app does not log query parameters: upstream request URLs are left out at every level, and MCP tool arguments travel in the request body. uvicorn's own access log still records the path and query string of `/v1/*` requests; start uvicorn with `--no-access-log` to drop it.
 - `METRICS_ENABLED` (default: `true`) — exposes `/metrics` in Prometheus format
 - `CORS_ALLOW_ORIGINS` — comma-separated allowlist of browser origins. Set it to an empty string to disable CORS. Defaults and behavior below. (Renamed in 1.2.0; the old `CORS_ALLOWED_ORIGINS` still works and logs a deprecation warning.)
 - `RATE_LIMIT_ENABLED` (default: `false`)
