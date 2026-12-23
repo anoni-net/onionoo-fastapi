@@ -6,6 +6,7 @@ from typing import Any
 from fastapi import HTTPException, Request, Response
 from pydantic import BaseModel
 
+from app.services.documents import build_document
 from app.services.onionoo_client import OnionooClient
 
 
@@ -54,11 +55,4 @@ async def proxy_get_json[ModelT: BaseModel](
         headers = dict(response.headers)
         return Response(content=payload, media_type="application/json", headers=headers)
 
-    # Inject the proxy meta block before validation so clients see cache age
-    # and the upstream Last-Modified marker without an extra round-trip.
-    enriched = dict(upstream.json_body)
-    enriched["_meta"] = {
-        "cache_age_seconds": round(upstream.cache_age_seconds, 3),
-        "upstream_last_modified": last_modified,
-    }
-    return model.model_validate(enriched)
+    return build_document(model, upstream)

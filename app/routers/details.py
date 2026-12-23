@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from app.models.details import DetailsResponse
 from app.routers.params import common_query_params, fields_query
 from app.routers.proxy import get_onionoo_client, proxy_get_json
+from app.services.documents import ProjectionRequiredError, apply_projection
 from app.services.onionoo_client import OnionooClient
 from app.settings import settings
 
@@ -49,21 +50,10 @@ async def get_details(
         Query(description="Return raw upstream JSON without Pydantic re-validation."),
     ] = False,
 ) -> DetailsResponse | Response:
-    if fields is not None:
-        params["fields"] = fields
-    elif int(params["limit"]) > settings.max_limit_untrimmed:
-        # `max_limit` is high enough to pull the whole corpus in one call, which is only
-        # affordable alongside a projection: untrimmed `/details` at that scale is ~90 MB
-        # of JSON per request, and the client caches the parsed body. Fail loudly with an
-        # actionable message rather than letting an unbounded request exhaust memory.
-        raise HTTPException(
-            status_code=422,
-            detail=(
-                f"limit above {settings.max_limit_untrimmed} requires a `fields=` projection "
-                f"on /details (an untrimmed full-corpus document is ~90 MB). Pass the columns "
-                f"you need, e.g. fields=fingerprint,nickname,flags."
-            ),
-        )
+    try:
+        params, raw = apply_projection("details", params, fields=fields, raw=raw)
+    except ProjectionRequiredError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     return await proxy_get_json(
         method="details",
@@ -72,9 +62,5 @@ async def get_details(
         response=response,
         client=client,
         params=params,
-        # A projection returns only the requested keys, so the trimmed relay/bridge objects
-        # can no longer satisfy `DetailsResponse` (nickname/fingerprint/… are required) and
-        # validating them would surface as a 500. Pass them through verbatim instead, which
-        # is what `app.services.aggregate` has always done internally.
-        raw=raw or fields is not None,
+        raw=raw,
     )

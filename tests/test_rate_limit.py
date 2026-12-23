@@ -49,6 +49,28 @@ def test_rate_limit_disabled_does_not_block(
         assert r.status_code == 200
 
 
+def test_rate_limit_applies_to_the_mcp_endpoint(rate_limited_client: TestClient) -> None:
+    """Tools reach Onionoo without going through /v1/*, so /mcp itself has to be limited."""
+    statuses = [
+        rate_limited_client.post(
+            "/mcp",
+            json={
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": "2025-06-18",
+                    "capabilities": {},
+                    "clientInfo": {"name": "pytest", "version": "0"},
+                },
+            },
+            headers={"Accept": "application/json, text/event-stream"},
+        ).status_code
+        for _ in range(4)
+    ]
+    assert statuses == [200, 200, 429, 429]
+
+
 def test_rate_limit_exempts_health_and_metrics(rate_limited_client: TestClient) -> None:
     """Health probes and Prometheus scrapes must not eat the per-IP budget.
 

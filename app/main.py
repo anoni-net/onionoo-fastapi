@@ -13,7 +13,7 @@ from slowapi import Limiter
 from slowapi.util import get_remote_address
 
 from app import __version__
-from app.mcp_http import CountingFastApiMCP
+from app.mcp_http import add_mcp_route, run_mcp
 from app.middleware import VaryOriginMiddleware
 from app.observability import RequestIdMiddleware, configure_logging, logger
 from app.routers import aggregate, bandwidth, clients, details, summary, uptime, weights
@@ -48,7 +48,9 @@ def create_app() -> FastAPI:
             cors_allow_origins=settings.cors_allow_origins or None,
         )
         try:
-            yield
+            # The MCP tools share this client, and with it the cache, with /v1/*.
+            async with run_mcp(app, app.state.onionoo):
+                yield
         finally:
             await app.state.onionoo.aclose()
             logger.info("app.shutdown")
@@ -161,17 +163,7 @@ def create_app() -> FastAPI:
     app.include_router(uptime.router, prefix="/v1", tags=["onionoo"])
     app.include_router(aggregate.router, prefix="/v1", tags=["aggregate"])
 
-    mcp = CountingFastApiMCP(
-        app,
-        name="Onionoo MCP",
-        description=(
-            "Tor Onionoo data exposed as MCP tools. Read-only proxy: each tool wraps an "
-            "Onionoo endpoint (summary, details, bandwidth, weights, clients, uptime) and "
-            "accepts the same query parameters as the Onionoo spec."
-        ),
-        include_tags=["onionoo", "aggregate"],
-    )
-    mcp.mount_http()
+    add_mcp_route(app)
 
     return app
 

@@ -16,15 +16,11 @@ dependencies = [
   # log line. Verified by bisection (0.136 fine, 0.137 broken) and guarded by
   # tests/test_rate_limit.py. Lift once SlowAPI handles the nested router layout.
   "fastapi[standard]>=0.110,<0.137",
-  "fastapi-mcp>=0.4",
   "httpx>=0.27",
-  # Declared directly (it used to arrive only through fastapi-mcp) so both bounds
-  # are ours. Floor: 1.30.0 fixes CVE-2026-59951, where stateful Streamable HTTP
-  # sessions were never reclaimed or expired; the hosted /mcp runs in that mode.
-  # Ceiling: mcp 2 renamed FastMCP to MCPServer (app/mcp_stdio.py imports
-  # mcp.server.fastmcp) and dropped mcp.types, which fastapi-mcp 0.4 imports, so
-  # an unbounded upgrade breaks both transports. Moving to 2.x means replacing
-  # fastapi-mcp, a separate piece of work.
+  # Floor: 1.30.0 fixes CVE-2026-59951, where stateful Streamable HTTP sessions
+  # were never reclaimed or expired; the hosted /mcp runs in that mode.
+  # Ceiling: mcp 2 renamed FastMCP to MCPServer, and app/mcp_server.py is built on
+  # mcp.server.fastmcp, so an unbounded upgrade breaks both transports.
   "mcp>=1.30,<2",
   "prometheus-fastapi-instrumentator>=7.0",
   "pydantic-settings>=2.2",
