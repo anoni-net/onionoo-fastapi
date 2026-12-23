@@ -57,6 +57,12 @@ def configure_logging() -> None:
         level=level,
         force=True,
     )
+    # httpx logs every request at INFO with the full URL, and ours carry what the user
+    # searched for: nicknames, fingerprints, IP addresses. Not tied to LOG_LEVEL, so
+    # debugging something else does not start recording them. Upstream failures are
+    # still logged by `app.services.onionoo_client`, without the parameters.
+    for name in ("httpx", "httpcore"):
+        logging.getLogger(name).setLevel(logging.WARNING)
     timestamper = structlog.processors.TimeStamper(fmt="iso", utc=True)
     processors: list[structlog.types.Processor] = [
         structlog.contextvars.merge_contextvars,
