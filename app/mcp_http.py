@@ -1,56 +1,54 @@
-"""Streamable HTTP MCP server (`/mcp`) with per-tool call counting.
+"""The `/mcp` route: hands Streamable HTTP requests to the running MCP session manager.
 
-fastapi-mcp turns each tool call into an in-process HTTP request against the
-`/v1/*` routes, so the request metrics cannot distinguish an MCP tool call
-from a direct REST call. This subclass counts calls at the point where
-fastapi-mcp dispatches them, labelled only by tool name and outcome.
-
-`_execute_api_tool` is a private fastapi-mcp method. fastapi-mcp is pinned to
-the 0.4 line and is due to be replaced when the server moves to mcp 2.x;
-`tests/test_mcp_tool_metrics.py` exercises the full `/mcp` path, so a change in
-fastapi-mcp internals fails the suite instead of silently stopping the count.
+`FastMCP.streamable_http_app()` returns a whole Starlette app. Mounting it under `/mcp`
+would either serve `/mcp/mcp` or answer `POST /mcp` with a redirect, so this registers a
+plain route at the exact path the hosted connector uses.
 """
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
-from fastapi_mcp import FastApiMCP
+from fastapi import FastAPI
+from starlette.routing import Route
+from starlette.types import Receive, Scope, Send
 
-from app.observability import MCP_TOOL_CALLS
+from app.mcp_server import build_server
+from app.services.onionoo_client import OnionooClient
 
-UNKNOWN_TOOL = "unknown"
-OUTCOMES = ("ok", "error")
+MCP_PATH = "/mcp"
 
 
-class CountingFastApiMCP(FastApiMCP):
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
-        super().__init__(*args, **kwargs)
-        # Pre-create every series at zero so "never called" shows up as 0
-        # rather than as a missing series.
-        for tool in [*self.operation_map, UNKNOWN_TOOL]:
-            for outcome in OUTCOMES:
-                MCP_TOOL_CALLS.labels(tool=tool, outcome=outcome)
+class _McpEndpoint:
+    """ASGI endpoint for `/mcp`. `__name__` is what SlowAPI identifies a route by."""
 
-    async def _execute_api_tool(
-        self,
-        client: Any,
-        tool_name: str,
-        arguments: dict[str, Any],
-        operation_map: dict[str, dict[str, Any]],
-        http_request_info: Any = None,
-    ) -> Any:
-        tool = tool_name if tool_name in operation_map else UNKNOWN_TOOL
-        try:
-            result = await super()._execute_api_tool(
-                client=client,
-                tool_name=tool_name,
-                arguments=arguments,
-                operation_map=operation_map,
-                http_request_info=http_request_info,
-            )
-        except Exception:
-            MCP_TOOL_CALLS.labels(tool=tool, outcome="error").inc()
-            raise
-        MCP_TOOL_CALLS.labels(tool=tool, outcome="ok").inc()
-        return result
+    __name__ = "mcp_endpoint"
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        await scope["app"].state.mcp_sessions.handle_request(scope, receive, send)
+
+
+def add_mcp_route(app: FastAPI) -> None:
+    app.router.routes.append(
+        Route(
+            MCP_PATH,
+            endpoint=_McpEndpoint(),
+            methods=["GET", "POST", "DELETE"],
+            include_in_schema=False,
+        )
+    )
+
+
+@asynccontextmanager
+async def run_mcp(app: FastAPI, client: OnionooClient) -> AsyncIterator[None]:
+    """Run the MCP server for the lifetime of the app.
+
+    Built here rather than in `create_app` because a session manager can only run once,
+    while an app's lifespan may be entered again.
+    """
+    server = build_server(client)
+    server.streamable_http_app()  # creates the session manager
+    async with server.session_manager.run():
+        app.state.mcp_sessions = server.session_manager
+        yield

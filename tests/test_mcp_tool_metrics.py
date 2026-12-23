@@ -43,13 +43,12 @@ def test_failed_tool_call_is_counted_as_error(app_client: TestClient) -> None:
     error_before = _count("get_summary", "error")
 
     session = _mcp_initialize(app_client)
-    # `type` only accepts relay|bridge, so the /v1 route rejects this with 422
-    # before any upstream request is made.
+    # Out of range, so argument validation rejects it before the tool function runs.
     _mcp_call(
         app_client,
         session,
         "tools/call",
-        {"name": "get_summary", "arguments": {"type": "not-a-type"}},
+        {"name": "get_summary", "arguments": {"limit": -1}},
     )
 
     assert _count("get_summary", "error") == error_before + 1

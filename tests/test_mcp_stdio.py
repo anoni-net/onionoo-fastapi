@@ -1,19 +1,23 @@
-"""Tests for the stdio MCP server entry (app/mcp_stdio.py).
+"""Tests for the MCP server as the stdio entry point (app/mcp_stdio.py) runs it.
 
-We don't spawn a real subprocess — instead we build the FastMCP server in
-process and exercise `list_tools` / `call_tool` directly. Upstream Onionoo
-calls are mocked via respx.
+Most tests build the server in process and exercise `list_tools` / `call_tool`
+directly, with upstream Onionoo calls mocked via respx. One spawns the real
+entry point, because only a subprocess shows whether stdout stays valid JSON-RPC.
 """
 
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 
 import httpx
 import pytest
 import respx
 
-from app.mcp_stdio import build_server
+from app import __version__
+from app.mcp_server import build_server
+from app.services.onionoo_client import OnionooClient
 
 EXPECTED_TOOLS = {
     "find_relay",
@@ -22,18 +26,22 @@ EXPECTED_TOOLS = {
     "compare_relays",
     "country_summary",
     "aggregate_relays",
-    "onionoo_summary",
-    "onionoo_details",
-    "onionoo_bandwidth",
-    "onionoo_weights",
-    "onionoo_clients",
-    "onionoo_uptime",
+    "get_summary",
+    "get_details",
+    "get_bandwidth",
+    "get_weights",
+    "get_clients",
+    "get_uptime",
+    "aggregate_countries",
+    "aggregate_as",
+    "aggregate_flags",
 }
 
 
 @pytest.mark.asyncio
 async def test_stdio_server_registers_expected_tools() -> None:
-    server, client = build_server()
+    client = OnionooClient()
+    server = build_server(client)
     try:
         tools = await server.list_tools()
         names = {t.name for t in tools}
@@ -71,44 +79,50 @@ async def test_stdio_find_relay_routes_through_onionoo_client(
         )
     )
 
-    server, client = build_server()
+    client = OnionooClient()
+    server = build_server(client)
     try:
         result = await server.call_tool("find_relay", {"query": "moria"})
     finally:
         await client.aclose()
 
     # FastMCP returns a list of content blocks; the JSON payload is in `.text`.
-    content, _ = result
-    text_blocks = [c.text for c in content if hasattr(c, "text")]
-    payload = json.loads(text_blocks[0])
+    payload = json.loads(result[0].text)
     assert payload["matched_via"] == "search"
     assert payload["relays"][0]["nickname"] == "moria1"
 
 
-@pytest.mark.asyncio
-async def test_stdio_onionoo_passthrough_returns_raw_body(
-    respx_mock: respx.MockRouter,
-) -> None:
-    respx_mock.get("/summary").mock(
-        return_value=httpx.Response(
-            200,
-            json={
-                "version": "9.0",
-                "relays_published": "2026-05-15 12:00:00",
-                "bridges_published": "2026-05-15 12:00:00",
-                "relays": [{"n": "x", "f": "F" * 40, "a": ["1.1.1.1"], "r": True}],
-                "bridges": [],
+def test_stdio_entry_point_speaks_json_rpc_over_stdout() -> None:
+    """Spawn the real process: anything but JSON-RPC on stdout breaks the client."""
+    messages = [
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": {"name": "pytest", "version": "0"},
             },
-        )
-    )
+        },
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+    ]
+    with subprocess.Popen(
+        [sys.executable, "-m", "app.mcp_stdio"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+    ) as proc:
+        assert proc.stdin and proc.stdout
+        for message in messages:
+            proc.stdin.write(json.dumps(message) + "\n")
+        proc.stdin.flush()
+        # Read both replies before closing stdin, which is what ends the server.
+        initialized, listed = (json.loads(proc.stdout.readline()) for _ in range(2))
+        proc.stdin.close()
+        proc.wait(timeout=15)
 
-    server, client = build_server()
-    try:
-        result = await server.call_tool("onionoo_summary", {"params": {"limit": "1"}})
-    finally:
-        await client.aclose()
-
-    content, _ = result
-    payload = json.loads(content[0].text)
-    assert payload["status_code"] == 200
-    assert payload["body"]["relays"][0]["n"] == "x"
+    assert initialized["result"]["serverInfo"] == {"name": "Onionoo MCP", "version": __version__}
+    assert {t["name"] for t in listed["result"]["tools"]} == EXPECTED_TOOLS

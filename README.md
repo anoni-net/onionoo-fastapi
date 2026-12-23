@@ -221,7 +221,7 @@ A single-worker container (the default `uvicorn` CMD in the Dockerfile) measured
 
 | Phase | RSS | Notes |
 |---|---:|---|
-| **Idle** (just after start) | ~75 MiB | Python + FastAPI + Pydantic + httpx + fastapi-mcp + structlog + Prometheus instrumentator loaded; cache empty. |
+| **Idle** (just after start) | ~75 MiB | Python + FastAPI + Pydantic + httpx + mcp + structlog + Prometheus instrumentator loaded; cache empty. |
 | **Typical agent traffic** | ~90 MiB | After ~15 mixed `/v1/*` calls (details + aggregates), only a handful of distinct upstream payloads cached. |
 | **Cache near saturation** | ~180 MiB | After 200 distinct `/v1/details` queries with `fields=` projection; cache holds ~200 entries. |
 
@@ -255,7 +255,7 @@ Every request is assigned an `X-Request-ID`. Clients may supply one to correlate
 - `onionoo_cache_hits_total`, `onionoo_cache_misses_total`
 - `onionoo_upstream_seconds{method=...}` (histogram)
 - `onionoo_upstream_errors_total{method=..., status=...}`
-- `onionoo_mcp_tool_calls_total{tool=..., outcome="ok"|"error"}` — tool calls on the Streamable HTTP `/mcp` endpoint. Tool calls reach `/v1/*` through an in-process client, so the request metrics alone count them as REST traffic; this counter is how you tell the two apart. It records the tool name and the outcome only: no arguments, session ids, client names or addresses. Names outside the advertised tool list are counted as `tool="unknown"`. The stdio server runs on the user's own machine and is not counted.
+- `onionoo_mcp_tool_calls_total{tool=..., outcome="ok"|"error"}` — tool calls on the Streamable HTTP `/mcp` endpoint. The request metrics see every tool call as one more `POST /mcp`; this counter is how you tell which tool was called. Calls rejected for invalid arguments count as `error`. It records the tool name and the outcome only: no arguments, session ids, client names or addresses. Names outside the advertised tool list are counted as `tool="unknown"`. The stdio server runs on the user's own machine and is not counted.
 - Standard `http_request_duration_seconds` from the FastAPI instrumentator
 
 ### Raw passthrough
@@ -286,36 +286,42 @@ All `/v1/*` endpoints accept `?fields=a,b,c`. On `/summary` and `/details` Onion
 ## Use as an MCP server
 
 This project ships an [MCP](https://modelcontextprotocol.io) server with two
-transports — pick whichever fits your client.
+transports — pick whichever fits your client. Both serve the same tools.
 
 ### Tools
 
 **Task-oriented (recommended for agents)**
 
-- `find_relay(query)` — free-form lookup; auto-detects fingerprint, AS, IP, or nickname
+- `find_relay(query, limit)` — free-form lookup; auto-detects fingerprint, AS, IP, or nickname
 - `get_relay_health(fingerprint)` — composite snapshot (details + uptime + bandwidth)
 - `top_relays_by_bandwidth(country?, flag?, limit)` — top-N by consensus weight
 - `compare_relays(fingerprints)` — parallel side-by-side details
 - `country_summary(country)` — running relay count, total bandwidth, flag distribution
+- `aggregate_relays(group_by="countries"|"as"|"flags", running=True, top=N)` — server-side group-by, sorted by relay count
 
-**Low-level pass-through (raw Onionoo endpoints)**
+**Low-level (one per Onionoo document)**
 
-- `onionoo_summary`, `onionoo_details`, `onionoo_bandwidth`, `onionoo_weights`,
-  `onionoo_clients`, `onionoo_uptime` — each takes a `params` dict matching the
-  [Onionoo query spec](https://metrics.torproject.org/onionoo.html).
+- `get_summary`, `get_details`, `get_bandwidth`, `get_weights`, `get_clients`,
+  `get_uptime` — each takes the same parameters as the matching `/v1/*` route
+  (`search`, `lookup`, `country`, `as`, `flag`, `limit`, `fields`, …) and returns
+  the same JSON.
 
-**Aggregates**
+**Deprecated**
 
-- `aggregate_relays(group_by="country"|"as"|"flag", running=True, top=N)` — server-side group-by, sorted by relay count.
+- `aggregate_countries`, `aggregate_as`, `aggregate_flags` — use `aggregate_relays`
+  instead. Kept for clients already connected to the hosted endpoint.
 
-> Streamable HTTP `/mcp` exposes the six low-level endpoints (`get_summary` …
-> `get_uptime`) plus the three aggregate endpoints (`aggregate_countries`,
-> `aggregate_as`, `aggregate_flags`). The task-oriented tools and the unified
-> `aggregate_relays` live in the stdio server. Both transports can run side by side.
+> Upgrading from 1.x over stdio: `onionoo_summary` … `onionoo_uptime` are now
+> `get_summary` … `get_uptime`. Pass parameters directly (`{"limit": 1}`) instead of
+> inside a `params` dict, and read the document itself instead of
+> `{"status_code": …, "body": …}`. As on `/v1/*`, `limit` defaults to 100.
 
 ### Streamable HTTP transport (recommended for hosted use)
 
-Run the FastAPI app — `/mcp` is mounted automatically.
+Run the FastAPI app — `/mcp` is available automatically, and shares its upstream
+cache with `/v1/*`. The endpoint accepts any `Host` header: it serves public
+read-only data without credentials. With `RATE_LIMIT_ENABLED=true`, each request
+to `/mcp` counts against the caller's per-IP budget.
 
 Inspect with MCP Inspector:
 

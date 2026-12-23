@@ -106,9 +106,8 @@ UPSTREAM_ERRORS = Counter(
 )
 # Tool calls on the Streamable HTTP /mcp endpoint. Labels are deliberately
 # limited to the tool name and the outcome: no arguments, no session id, no
-# client name or address. Tool calls reach /v1/* through an in-process client,
-# so http_request_duration_seconds alone cannot tell them apart from direct
-# REST callers. Names outside the advertised tool list collapse to "unknown"
+# client name or address. The request metrics see every tool call as one more
+# POST /mcp, so this is the only place the tool shows up. Names outside the advertised tool list collapse to "unknown"
 # so a client cannot grow the label set.
 MCP_TOOL_CALLS = Counter(
     "onionoo_mcp_tool_calls_total",
