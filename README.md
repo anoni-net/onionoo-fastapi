@@ -311,7 +311,7 @@ transports — pick whichever fits your client. Both serve the same tools.
 - `aggregate_countries`, `aggregate_as`, `aggregate_flags` — use `aggregate_relays`
   instead. Kept for clients already connected to the hosted endpoint.
 
-> Upgrading from 1.2.0 over stdio: `onionoo_summary` … `onionoo_uptime` are now
+> Upgrading from 1.x over stdio: `onionoo_summary` … `onionoo_uptime` are now
 > `get_summary` … `get_uptime`. Pass parameters directly (`{"limit": 1}`) instead of
 > inside a `params` dict, and read the document itself instead of
 > `{"status_code": …, "body": …}`. As on `/v1/*`, `limit` defaults to 100.
