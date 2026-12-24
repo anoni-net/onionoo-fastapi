@@ -13,7 +13,8 @@ Reference spec: [Tor Metrics – Onionoo](https://metrics.torproject.org/onionoo
 
 ## Hosted instance
 
-- Service: `https://onionoo.anoni.net`
+- API base URL: `https://onionoo.anoni.net` (endpoints are under `/v1/*`; the root path itself returns 404)
+- MCP endpoint: `https://onionoo.anoni.net/mcp`
 - Swagger UI: `https://onionoo.anoni.net/docs`
 
 ## Releases
@@ -29,8 +30,8 @@ Tagged releases (`vX.Y.Z`) trigger two GitHub Actions workflows:
 Cut a release with:
 
 ```bash
-git tag -a v0.2.0 -m "Release 0.2.0"
-git push origin v0.2.0
+git tag -a vX.Y.Z -m "Release X.Y.Z"
+git push origin vX.Y.Z
 ```
 
 ## License
@@ -39,7 +40,7 @@ MIT. See `LICENSE`.
 
 ## Requirements
 
-- Python 3.11+
+- Python 3.13+
 - [`uv`](https://docs.astral.sh/uv/)
 
 ## Install
@@ -60,9 +61,8 @@ uv sync
 ## Run
 
 ```bash
-fastapi run app.main:app --reload --host 0.0.0.0 --port 8000
+uv run uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 ```
-**Note:** `fastapi run` requires FastAPI version 0.110.0 or newer.
 
 OpenAPI docs:
 
@@ -72,7 +72,7 @@ OpenAPI docs:
 ## Test
 
 ```bash
-uv sync --extra dev
+uv sync
 uv run pytest
 ```
 
@@ -99,8 +99,10 @@ docker compose down
 Configuration via environment variables (example):
 
 ```bash
-ONIONOO_BASE_URL=https://onionoo.torproject.org HOST_PORT=8001 docker compose up -d --build
+LOG_FORMAT=console HOST_PORT=8001 docker compose up -d --build
 ```
+
+`docker-compose.yml` passes through only `HOST_PORT`, `LOG_FORMAT`, `LOG_LEVEL`, `METRICS_ENABLED`, `CORS_ALLOW_ORIGINS`, `RATE_LIMIT_ENABLED` and `RATE_LIMIT_PER_MINUTE`. `ONIONOO_BASE_URL` is fixed in that file. To change it or any other setting, such as `MAX_LIMIT` or `CACHE_MAXSIZE`, edit the `environment` block.
 
 ## API
 
@@ -210,7 +212,7 @@ A reader on the onion mirror who triggers a live refresh makes a **clearnet** re
 What the middleware sends:
 
 - `Access-Control-Allow-Origin` mirrors the request origin when it is on the list, and is absent otherwise.
-- `Access-Control-Allow-Methods: GET, OPTIONS`. Every route is read-only.
+- `Access-Control-Allow-Methods: GET, OPTIONS`. Every REST route is read-only and uses GET. The `/mcp` endpoint also takes POST and DELETE, so an MCP client running in a browser on another origin is blocked by CORS.
 - `Access-Control-Allow-Credentials` is never sent. No route reads cookies or `Authorization`, so browsers should not attach ambient credentials to these calls.
 - `Access-Control-Expose-Headers: X-Request-ID, Last-Modified`, so JavaScript can read the correlation id and the upstream publish time.
 - `Vary: Origin` on **every** response. Starlette's CORSMiddleware only adds it on the branch where an allowed origin was present, which means a response fetched without an `Origin` header (a crawler, an uptime check, a curl) is cacheable under the same key as a browser fetch. Behind a shared cache such as Cloudflare that lets a stored copy with no `Access-Control-Allow-Origin` be replayed to a browser, where it fails. `VaryOriginMiddleware` fills the header in whenever CORS leaves it out.
@@ -266,7 +268,7 @@ For large payloads (`/v1/details`), pass `?raw=true` to skip Pydantic re-validat
 
 ### Response metadata (`_meta`)
 
-Non-raw responses on `/v1/*` include a proxy-injected `_meta` block at the top of the envelope:
+Non-raw responses on the document endpoints (`/v1/summary`, `/v1/details`, `/v1/bandwidth`, `/v1/weights`, `/v1/clients`, `/v1/uptime`) include a proxy-injected `_meta` block at the top of the envelope. `/v1/aggregate/*` responses and `/v1/details` requests with `fields=` do not have it:
 
 ```json
 {
@@ -283,7 +285,7 @@ Non-raw responses on `/v1/*` include a proxy-injected `_meta` block at the top o
 
 ### Trimming payloads with `fields=`
 
-All `/v1/*` endpoints accept `?fields=a,b,c`. On `/summary` and `/details` Onionoo applies the projection at the upstream level; on history endpoints (bandwidth, weights, clients, uptime) Onionoo applies it where supported. Using it on large queries can shrink LLM input by an order of magnitude.
+`?fields=a,b,c` takes effect on `/v1/details` only, where Onionoo applies the projection upstream and the response is passed through as raw upstream JSON without `_meta`. The other document endpoints accept the parameter and ignore it. Using it on large queries can shrink LLM input by an order of magnitude.
 
 ## Use as an MCP server
 
