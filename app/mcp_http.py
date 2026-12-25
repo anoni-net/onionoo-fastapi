@@ -2,7 +2,7 @@
 
 `FastMCP.streamable_http_app()` returns a whole Starlette app. Mounting it under `/mcp`
 would either serve `/mcp/mcp` or answer `POST /mcp` with a redirect, so this registers a
-plain route at the exact path the hosted connector uses.
+plain route at the exact path the hosted connector uses, with and without a trailing slash.
 """
 
 from __future__ import annotations
@@ -18,6 +18,9 @@ from app.mcp_server import build_server
 from app.services.onionoo_client import OnionooClient
 
 MCP_PATH = "/mcp"
+# With the trailing slash too: Starlette would otherwise redirect `/mcp/` to an absolute URL
+# built from the scheme it sees, which is http:// behind a TLS-terminating proxy.
+MCP_PATHS = (MCP_PATH, f"{MCP_PATH}/")
 
 
 class _McpEndpoint:
@@ -30,14 +33,15 @@ class _McpEndpoint:
 
 
 def add_mcp_route(app: FastAPI) -> None:
-    app.router.routes.append(
-        Route(
-            MCP_PATH,
-            endpoint=_McpEndpoint(),
-            methods=["GET", "POST", "DELETE"],
-            include_in_schema=False,
+    for path in MCP_PATHS:
+        app.router.routes.append(
+            Route(
+                path,
+                endpoint=_McpEndpoint(),
+                methods=["GET", "POST", "DELETE"],
+                include_in_schema=False,
+            )
         )
-    )
 
 
 @asynccontextmanager

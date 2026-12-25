@@ -168,10 +168,16 @@ async def test_http_and_stdio_advertise_the_same_tools(app_client: TestClient) -
     assert {t["name"] for t in over_http} == TASK_TOOLS | HOSTED_BEFORE_MERGE
 
 
-def test_mcp_endpoint_accepts_the_public_host_without_redirecting(app_client: TestClient) -> None:
-    """FastMCP's default only accepts localhost and answers 421 to every other Host."""
+@pytest.mark.parametrize("path", ["/mcp", "/mcp/"])
+def test_mcp_endpoint_accepts_the_public_host_without_redirecting(
+    app_client: TestClient, path: str
+) -> None:
+    """FastMCP's default only accepts localhost and answers 421 to every other Host.
+
+    `/mcp/` used to be redirected to an http:// URL behind the TLS proxy.
+    """
     r = app_client.post(
-        "/mcp",
+        path,
         json={
             "jsonrpc": "2.0",
             "id": 1,
